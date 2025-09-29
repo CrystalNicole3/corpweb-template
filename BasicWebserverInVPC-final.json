@@ -1,0 +1,212 @@
+{
+ "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "My VPC with two subnets, EC2s, and an ALB.",
+
+  "Parameters": {
+    "KeyPairName": {
+      "Type": "AWS::EC2::KeyPair::KeyName"
+    },
+    "YourIP": {
+      "Type": "String",
+      "Description": "Your IP address in CIDR notation (x.x.x.x/32)"
+  },
+    "InstanceType": {
+    "Description": "EC2 instance type",
+    "Type": "String",
+    "AllowedValues": ["t3.micro", "t3.small"],
+    "Default": "t3.micro"
+  }
+},
+
+  "Mappings": {
+    "RegionMap": {
+      "us-east-1": { "AMI": "ami-0ca4d5db4872d0c28" },
+      "us-east-2": { "AMI": "ami-0fb653ca2d3203ac1" },
+      "us-west-1": { "AMI": "ami-0d70546e43a941d70" },
+      "us-west-2": { "AMI": "ami-0323c3dd2da7fb37d" }
+    }
+  },
+
+  "Resources": {
+    "EngineeringVpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "EnableDnsSupport": "true",
+        "EnableDnsHostnames": "true",
+        "CidrBlock": "10.0.0.0/18",
+        "Tags": [{ "Key": "Name", "Value": "EngineeringVpc" }]
+      }
+    },
+
+    "InternetGateway": {
+      "Type": "AWS::EC2::InternetGateway"
+    },
+    "VPCGatewayAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {
+        "InternetGatewayId": { "Ref": "InternetGateway" },
+        "VpcId": { "Ref": "EngineeringVpc" }
+      }
+    },
+
+    "PublicRouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": { "VpcId": { "Ref": "EngineeringVpc" } }
+    },
+    "PublicRoute": {
+      "Type": "AWS::EC2::Route",
+      "Properties": {
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "RouteTableId": { "Ref": "PublicRouteTable" },
+        "GatewayId": { "Ref": "InternetGateway" }
+      },
+      "DependsOn": ["InternetGateway"]
+    },
+
+    "PublicSubnet1": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": { "Ref": "EngineeringVpc" },
+        "MapPublicIpOnLaunch": "true",
+        "CidrBlock": "10.0.1.0/24",
+        "AvailabilityZone": {
+          "Fn::Select": ["0", { "Fn::GetAZs": { "Ref": "AWS::Region" } }]
+        },
+        "Tags": [{ "Key": "Name", "Value": "PublicSubnet1" }]
+      }
+    },
+    "PublicSubnet1RTassoc": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "RouteTableId": { "Ref": "PublicRouteTable" },
+        "SubnetId": { "Ref": "PublicSubnet1" }
+      }
+    },
+
+    "PublicSubnet2": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": { "Ref": "EngineeringVpc" },
+        "MapPublicIpOnLaunch": "true",
+        "CidrBlock": "10.0.2.0/24",
+        "AvailabilityZone": {
+          "Fn::Select": ["1", { "Fn::GetAZs": { "Ref": "AWS::Region" } }]
+        },
+        "Tags": [{ "Key": "Name", "Value": "PublicSubnet2" }]
+      }
+    },
+    "PublicSubnet2RTassoc": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "RouteTableId": { "Ref": "PublicRouteTable" },
+        "SubnetId": { "Ref": "PublicSubnet2" }
+      }
+    },
+
+    "WebserverSG": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "VpcId": { "Ref": "EngineeringVpc" },
+        "GroupDescription": "Allow HTTP and SSH",
+        "SecurityGroupIngress": [
+          { "IpProtocol": "tcp", "FromPort": "80", "ToPort": "80", "CidrIp": "0.0.0.0/0" },
+          { "IpProtocol": "tcp", "FromPort": "22", "ToPort": "22", "CidrIp": { "Ref": "YourIP" } }
+        ]
+      }
+    },
+
+    "Web1": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "KeyName": { "Ref": "KeyPairName" },
+        "InstanceType": { "Ref": "InstanceType" },
+        "ImageId": {
+          "Fn::FindInMap": [
+            "RegionMap",
+            { "Ref": "AWS::Region" },
+            "AMI"
+          ]
+        },
+        "SubnetId": { "Ref": "PublicSubnet1" },
+        "SecurityGroupIds": [{ "Ref": "WebserverSG" }],
+        "Tags": [{ "Key": "Name", "Value": "WebServer1" }]
+      }
+    },
+
+    "Web2": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "KeyName": { "Ref": "KeyPairName" },
+        "InstanceType": { "Ref": "InstanceType" },
+        "ImageId": {
+          "Fn::FindInMap": [
+            "RegionMap",
+            { "Ref": "AWS::Region" },
+            "AMI"
+          ]
+        },
+        "SubnetId": { "Ref": "PublicSubnet2" },
+        "SecurityGroupIds": [{ "Ref": "WebserverSG" }],
+        "Tags": [{ "Key": "Name", "Value": "WebServer2" }]
+      }
+    },
+
+    "ALBSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "VpcId": { "Ref": "EngineeringVpc" },
+        "GroupDescription": "Allow HTTP to ALB",
+        "SecurityGroupIngress": [
+          { "IpProtocol": "tcp", "FromPort": 80, "ToPort": 80, "CidrIp": "0.0.0.0/0" }
+        ]
+      }
+    },
+
+    "AppLoadBalancer": {
+      "Type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "Properties": {
+        "Subnets": [{ "Ref": "PublicSubnet1" }, { "Ref": "PublicSubnet2" }],
+        "SecurityGroups": [{ "Ref": "ALBSecurityGroup" }],
+        "Tags": [{ "Key": "Name", "Value": "AppLoadBalancer" }]
+      }
+    },
+
+    "ALBTargetGroup": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "Properties": {
+        "VpcId": { "Ref": "EngineeringVpc" },
+        "Port": 80,
+        "Protocol": "HTTP",
+        "TargetType": "instance",
+        "HealthCheckProtocol": "HTTP",
+        "HealthCheckPath": "/",
+        "Targets": [
+          { "Id": { "Ref": "Web1" } },
+          { "Id": { "Ref": "Web2" } }
+        ]
+      }
+    },
+
+    "ALBListener": {
+      "Type": "AWS::ElasticLoadBalancingV2::Listener",
+      "Properties": {
+        "LoadBalancerArn": { "Ref": "AppLoadBalancer" },
+        "Port": 80,
+        "Protocol": "HTTP",
+        "DefaultActions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": { "Ref": "ALBTargetGroup" }
+          }
+        ]
+      }
+    }
+  },
+
+  "Outputs": {
+    "LoadBalancerDNSName": {
+      "Description": "URL of the Application Load Balancer",
+      "Value": { "Fn::GetAtt": ["AppLoadBalancer", "DNSName"] }
+    }
+  }
+}
